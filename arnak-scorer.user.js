@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.71
+// @version      0.9.72
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -549,13 +549,17 @@
     const card = cardOf(logEl, text);
     // 日志尾部的时间戳（HH:MM）当作「同一次动作」的分组依据
     const stamp = (text.match(/\b(\d{1,2}:\d{2})(?::\d{2})?\s*$/) || [])[1] || null;
+    // 「放到牌堆底部」才是进牌堆。神器买来是进弃牌堆的，而「弃牌堆」里也含「牌堆」，
+    // 不排除的话神器会被当成进了牌堆，牌组里就会多出它
+    const toDeck = TOK.buyVerb.test(text) && TOK.deckWord.test(text)
+      && !/弃牌/.test(text) && !/\bdiscard/i.test(text);
     // 这一行会不会改变归属（会压快照）：不压的行视为动作分界，链号 +1
-    const willSnap = (TOK.buyVerb.test(text) && TOK.deckWord.test(text))
+    const willSnap = toDeck
       || TOK.exile.test(text)
       || (!TOK.fearPrevent.test(text) && TOK.fearGain.test(text));
     if (!willSnap) chainOf.set(pid, (chainOf.get(pid) || 0) + 1);
-    // 购买/获得进牌库：动词 + 牌堆词（允许中英混排）
-    if (TOK.buyVerb.test(text) && TOK.deckWord.test(text)) {
+    // 购买/获得进牌库：动词 + 牌堆词（允许中英混排），但要排除「弃牌堆」（神器买来进弃牌堆）
+    if (toDeck) {
       pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'buy');
@@ -1408,7 +1412,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.71</span>
+        <span class="ap-ver">v0.9.72</span>
       </div>`;
     document.body.appendChild(el);
 
