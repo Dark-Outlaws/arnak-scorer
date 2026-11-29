@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.72
+// @version      0.9.73
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -390,12 +390,10 @@
   // 若不管三七二十一都弹栈，就会把“上一次买进来的牌”误删掉。
   const ownershipAction = new Map();
 
-  function pushSnapshot(pid, stamp) {
+  function snapOf(pid, chain) {
     const s = seenSet(pid);
-    const snap = {
-      // 同一条动作可能写成好几行（买牌 + 付代价 + 放逐恐惧），链号把它们绑在一起
-      chain: chainOf.get(pid) || 0,
-      stamp: stamp || null,
+    return {
+      chain: chain || 0,
       cards: new Map(s.cards),
       fears: new Set(s.fears),
       gained: new Set(fearGained.get(pid) || []),
@@ -405,6 +403,11 @@
       // 表现就是「放逐后再撤销，牌库没恢复」
       exileKeys: new Set(exileKeys.get(pid) || []),
     };
+  }
+
+  function pushSnapshot(pid, stamp) {
+    const snap = snapOf(pid, chainOf.get(pid) || 0);
+    snap.stamp = stamp || null;
     if (!playerStacks.has(pid)) playerStacks.set(pid, []);
     playerStacks.get(pid).push(snap);
   }
@@ -553,6 +556,17 @@
     // 不排除的话神器会被当成进了牌堆，牌组里就会多出它
     const toDeck = TOK.buyVerb.test(text) && TOK.deckWord.test(text)
       && !/弃牌/.test(text) && !/\bdiscard/i.test(text);
+    // 上一行是「打出」，这一行是付代价/得资源 → 那就是买神器，把打出当成买来回滚
+    const pending = pendingPlay.get(pid);
+    if (pending) {
+      pendingPlay.delete(pid);
+      if (!TOK.play.test(text) && !TOK.exile.test(text) && /pays?|gains?|获得|支付/i.test(text)) {
+        if (!playerStacks.has(pid)) playerStacks.set(pid, []);
+        playerStacks.get(pid).push(pending);
+        ownershipAction.set(pid, true);
+        lastAct.set(pid, 'play');
+      }
+    }
     // 这一行会不会改变归属（会压快照）：不压的行视为动作分界，链号 +1
     const willSnap = toDeck
       || TOK.exile.test(text)
@@ -577,6 +591,7 @@
     if (TOK.play.test(text)) {
       ownershipAction.set(pid, false);
       lastAct.set(pid, 'play');
+      pendingPlay.set(pid, snapOf(pid, chainOf.get(pid) || 0));
       if (card) {
         rememberCard(pid, { type: card.type, num: card.num });
         notePlay(pid, card, roundLogCount + 1);
@@ -626,6 +641,9 @@
 
   // 同一条动作可能写成好几行；链号在遇到「不改变归属的行」时 +1
   const chainOf = new Map();
+  // 刚打出的一张牌的快照：买神器在日志里就是「打出 X + pays N」，
+  // 下一行若是付代价，就把它当成「买」来回滚
+  const pendingPlay = new Map();
 
   // 每个玩家最后一条动作的类型：undo 靠它判断该不该撒回出牌记录
   const lastAct = new Map();
@@ -1412,7 +1430,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.72</span>
+        <span class="ap-ver">v0.9.73</span>
       </div>`;
     document.body.appendChild(el);
 
