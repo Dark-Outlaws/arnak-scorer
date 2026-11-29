@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.68
+// @version      0.9.69
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -398,6 +398,9 @@
       gained: new Set(fearGained.get(pid) || []),
       exiled: new Set(fearExiled.get(pid) || []),
       basic: { ...(basicRemoved.get(pid) || { fund: 0, explore: 0 }) },
+      // 放逐封锁集也要进快照：不回滚的话，撤销之后 rememberCard 仍会把那张牌挡住，
+      // 表现就是「放逐后再撤销，牌库没恢复」
+      exileKeys: new Set(exileKeys.get(pid) || []),
     };
     if (!playerStacks.has(pid)) playerStacks.set(pid, []);
     playerStacks.get(pid).push(snap);
@@ -412,6 +415,7 @@
     s.fears = snap.fears;
     if (snap.gained.size) fearGained.set(pid, snap.gained); else fearGained.delete(pid);
     if (snap.exiled.size) fearExiled.set(pid, snap.exiled); else fearExiled.delete(pid);
+    if (snap.exileKeys && snap.exileKeys.size) exileKeys.set(pid, snap.exileKeys); else exileKeys.delete(pid);
     basicRemoved.set(pid, snap.basic);
   }
 
@@ -1385,7 +1389,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.68</span>
+        <span class="ap-ver">v0.9.69</span>
       </div>`;
     document.body.appendChild(el);
 
