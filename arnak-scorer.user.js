@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.69
+// @version      0.9.70
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -390,9 +390,10 @@
   // 若不管三七二十一都弹栈，就会把“上一次买进来的牌”误删掉。
   const ownershipAction = new Map();
 
-  function pushSnapshot(pid) {
+  function pushSnapshot(pid, stamp) {
     const s = seenSet(pid);
     const snap = {
+      stamp: stamp || null,
       cards: new Map(s.cards),
       fears: new Set(s.fears),
       gained: new Set(fearGained.get(pid) || []),
@@ -410,6 +411,13 @@
     const stack = playerStacks.get(pid);
     const snap = stack && stack.pop();
     if (!snap) return;
+    // 一次游戏动作可能产生好几行日志（买牌 + 付代价 + 得恐惧），
+    // 撤销要把同一时刻的那几条一起回滚，否则只会撒回最后一条
+    if (snap.stamp) {
+      while (stack && stack.length && stack[stack.length - 1].stamp === snap.stamp) {
+        stack.pop();
+      }
+    }
     const s = seenSet(pid);
     s.cards = snap.cards;
     s.fears = snap.fears;
@@ -539,9 +547,11 @@
       return;
     }
     const card = cardOf(logEl, text);
+    // 日志尾部的时间戳（HH:MM）当作「同一次动作」的分组依据
+    const stamp = (text.match(/\b(\d{1,2}:\d{2})(?::\d{2})?\s*$/) || [])[1] || null;
     // 购买/获得进牌库：动词 + 牌堆词（允许中英混排）
     if (TOK.buyVerb.test(text) && TOK.deckWord.test(text)) {
-      pushSnapshot(pid);
+      pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'buy');
       if (card) {
@@ -566,7 +576,7 @@
     }
     // 移除/放逐（恐惧牌记移除；初始资金/探索单独计数）
     if (TOK.exile.test(text)) {
-      pushSnapshot(pid);
+      pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'exile');
       const kind = card
@@ -591,7 +601,7 @@
     // 宽正则会把否定句当肯定句，凭空多算一张恐惧。先拦否定，再认获得。
     if (TOK.fearPrevent.test(text)) return;
     if (TOK.fearGain.test(text)) {
-      pushSnapshot(pid);
+      pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       if (!fearGained.has(pid)) fearGained.set(pid, new Set());
       fearGained.get(pid).add('logg:' + (fearGained.get(pid).size + 1));
@@ -1389,7 +1399,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.69</span>
+        <span class="ap-ver">v0.9.70</span>
       </div>`;
     document.body.appendChild(el);
 
