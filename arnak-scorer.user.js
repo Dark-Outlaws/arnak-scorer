@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.70
+// @version      0.9.71
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -393,6 +393,8 @@
   function pushSnapshot(pid, stamp) {
     const s = seenSet(pid);
     const snap = {
+      // 同一条动作可能写成好几行（买牌 + 付代价 + 放逐恐惧），链号把它们绑在一起
+      chain: chainOf.get(pid) || 0,
       stamp: stamp || null,
       cards: new Map(s.cards),
       fears: new Set(s.fears),
@@ -411,12 +413,10 @@
     const stack = playerStacks.get(pid);
     const snap = stack && stack.pop();
     if (!snap) return;
-    // 一次游戏动作可能产生好几行日志（买牌 + 付代价 + 得恐惧），
-    // 撤销要把同一时刻的那几条一起回滚，否则只会撒回最后一条
-    if (snap.stamp) {
-      while (stack && stack.length && stack[stack.length - 1].stamp === snap.stamp) {
-        stack.pop();
-      }
+    // 一次游戏动作可能产生好几行日志（买牌 + 付代价 + 放逐恐惧），
+    // 靠链号把同一动作的几条一起回滚，否则只撒回最后一条
+    while (stack && stack.length && stack[stack.length - 1].chain === snap.chain) {
+      stack.pop();
     }
     const s = seenSet(pid);
     s.cards = snap.cards;
@@ -549,6 +549,11 @@
     const card = cardOf(logEl, text);
     // 日志尾部的时间戳（HH:MM）当作「同一次动作」的分组依据
     const stamp = (text.match(/\b(\d{1,2}:\d{2})(?::\d{2})?\s*$/) || [])[1] || null;
+    // 这一行会不会改变归属（会压快照）：不压的行视为动作分界，链号 +1
+    const willSnap = (TOK.buyVerb.test(text) && TOK.deckWord.test(text))
+      || TOK.exile.test(text)
+      || (!TOK.fearPrevent.test(text) && TOK.fearGain.test(text));
+    if (!willSnap) chainOf.set(pid, (chainOf.get(pid) || 0) + 1);
     // 购买/获得进牌库：动词 + 牌堆词（允许中英混排）
     if (TOK.buyVerb.test(text) && TOK.deckWord.test(text)) {
       pushSnapshot(pid, stamp);
@@ -615,6 +620,9 @@
   // 对手那栏靠它显示「上一回合打了什么」，数据来自日志，回放/观战一样有
   const playByRound = new Map();
 
+  // 同一条动作可能写成好几行；链号在遇到「不改变归属的行」时 +1
+  const chainOf = new Map();
+
   // 每个玩家最后一条动作的类型：undo 靠它判断该不该撒回出牌记录
   const lastAct = new Map();
 
@@ -659,6 +667,7 @@
       roundLogCount = 0;
       playByRound.clear();
       lastAct.clear();
+      chainOf.clear();
       exileKeys.clear();
     }
     logInitialScan = !logInited || rebuilding;
@@ -1399,7 +1408,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.70</span>
+        <span class="ap-ver">v0.9.71</span>
       </div>`;
     document.body.appendChild(el);
 
