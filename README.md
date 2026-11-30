@@ -2,10 +2,11 @@
 
 > 仓库 / 更新：https://github.com/Dark-Outlaws/arnak-scorer
 
-BGA《失落的阿纳克遗迹》计分插件 v0.9.76。常驻浮窗显示所有玩家实时终局分，基础版（鸟庙/蛇庙），不含扩展。**支持对局、观战、回放三种模式**。
+BGA《失落的阿纳克遗迹》计分插件 v0.9.77。常驻浮窗显示所有玩家实时终局分，基础版（鸟庙/蛇庙），不含扩展。**支持对局、观战、回放三种模式**。
 
 ## 版本历史
 
+- **v0.9.77**：代码审计清理未使用的 `roundPlayedIds` 状态与无效时间戳快照字段，行为不变
 - **v0.9.76**：购买已放逐过的神器时解除 `exileKeys` 封锁；否则重新打出虎爪发簪仍在弃牌区显示，但计分账本继续忽略它
 - **v0.9.75**：修复神器费用日志先于「打出神器」出现时撤销仍保留神器分的问题；将费用前账本快照作为撤销起点，并屏蔽撤销后陈旧 `gamedatas.play` 中的新牌，避免其被重新记回牌库
 - **v0.9.74**：尝试修复撤销购买动作的快照恢复；真实局验证仍发现陈旧 `gamedatas.play` 会重新记回神器
@@ -138,6 +139,7 @@ docs/mixed-fixture.html   中英混排回归样本（`puts 火把 to the 底部 
 docs/undo-fixture.html    撤销语义回归样本（打出的牌被撤销后必须留下）
 docs/spectator-fixture.html  观战视图回归样本（真实观战数据：players 无 id，键才是 id）
 docs/elo-fixture.html      ELO 回归样本（详情头 `ELO 1234`；胶囊里不放）
+docs/artifact-undo-fixture.html 神器购买、放逐、撤销与重新购买回归样本
 docs/harvest-snippet.js   对账采样器（F12 粘一段，自动把数据复制到剪贴板）
 ```
 

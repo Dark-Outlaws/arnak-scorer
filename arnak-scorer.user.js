@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.76
+// @version      0.9.77
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -417,9 +417,8 @@
     };
   }
 
-  function pushSnapshot(pid, stamp) {
+  function pushSnapshot(pid) {
     const snap = snapOf(pid, chainOf.get(pid) || 0);
-    snap.stamp = stamp || null;
     if (!playerStacks.has(pid)) playerStacks.set(pid, []);
     playerStacks.get(pid).push(snap);
   }
@@ -587,8 +586,6 @@
       return;
     }
     const card = cardOf(logEl, text);
-    // 日志尾部的时间戳（HH:MM）当作「同一次动作」的分组依据
-    const stamp = (text.match(/\b(\d{1,2}:\d{2})(?::\d{2})?\s*$/) || [])[1] || null;
     // 「放到牌堆底部」才是进牌堆。神器买来是进弃牌堆的，而「弃牌堆」里也含「牌堆」，
     // 不排除的话神器会被当成进了牌堆，牌组里就会多出它
     const toDeck = TOK.buyVerb.test(text) && TOK.deckWord.test(text)
@@ -599,12 +596,12 @@
       || (!TOK.fearPrevent.test(text) && TOK.fearGain.test(text));
     if (willSnap && !toDeck) {
       if (actionStart.has(pid)) actionTouched.add(pid);
-      else pushSnapshot(pid, stamp);
+      else pushSnapshot(pid);
     }
     if (!willSnap) chainOf.set(pid, (chainOf.get(pid) || 0) + 1);
     // 购买/获得进牌库：动词 + 牌堆词（允许中英混排），但要排除「弃牌堆」（神器买来进弃牌堆）
     if (toDeck) {
-      pushSnapshot(pid, stamp);
+      pushSnapshot(pid);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'buy');
       if (card) {
@@ -657,7 +654,7 @@
     }
     // 移除/放逐（恐惧牌记移除；初始资金/探索单独计数）
     if (TOK.exile.test(text)) {
-      if (!actionStart.has(pid)) pushSnapshot(pid, stamp);
+      if (!actionStart.has(pid)) pushSnapshot(pid);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'exile');
       const kind = card
@@ -682,7 +679,7 @@
     // 宽正则会把否定句当肯定句，凭空多算一张恐惧。先拦否定，再认获得。
     if (TOK.fearPrevent.test(text)) return;
     if (TOK.fearGain.test(text)) {
-      if (!actionStart.has(pid)) pushSnapshot(pid, stamp);
+      if (!actionStart.has(pid)) pushSnapshot(pid);
       ownershipAction.set(pid, true);
       if (!fearGained.has(pid)) fearGained.set(pid, new Set());
       fearGained.get(pid).add('logg:' + (fearGained.get(pid).size + 1));
@@ -942,7 +939,6 @@
   let deckSeeded = false;
   let deckDrift = false;   // 模型与服务器不同步时的降级标记
   let deckKeyStr = null;   // sessionStorage 键：同一局 + 同一玩家才复用
-  const roundPlayedIds = new Set();   // 本轮出牌区出现过的牌（保留供诊断用）
   let deckShufflePending = false;     // 刚看到「出牌区洗混放回牌堆底部」，接下来的增张要落在底部
   let mePid = null;
 
@@ -1202,8 +1198,6 @@
     if (mode === 'player' && fr.win.gameui) {
       if (!deckKeyStr) deckKeyStr = deckStorageKey(fr.win.gameui);
       const dTotal = deckAmtOf(doc, String(fr.win.gameui.player_id));
-      const domPlayMe = fr ? readPlayFrom(fr, mePid) : null;
-      (domPlayMe || []).forEach((c) => roundPlayedIds.add(c.id));
       deckSync(dTotal);
     }
 
@@ -1493,7 +1487,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.76</span>
+        <span class="ap-ver">v0.9.77</span>
       </div>`;
     document.body.appendChild(el);
 
