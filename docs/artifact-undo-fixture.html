@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  回归使用截图中撤销前的12分牌账，并模拟BGA撤销后仍残留的p.play神器快照。
+  真实顺序：先有基准牌 → 支付4指南针 → 打出虎爪发簪 → 移除恐惧 → 获得1箭头 → 取消。
+  期望：第一次撤销后卡牌分恢复为12、恐惧为-2，发簪不计分；在两个动作边界之后移除发簪，再购买同一发簪，分数应为14且发簪重新计入牌账。
+-->
+<html lang="zh">
+<head><meta charset="utf-8"><title>arnak artifact purchase undo fixture</title></head>
+<body>
+<div id="game_play_area">
+  <div class="staff-parent round2"></div>
+  <div id="player_board_96725718"><div class="counter-number-guardian">0</div></div>
+  <div id="player_board_99001113"><div class="counter-number-guardian">0</div></div>
+  <div id="logs">
+    <div id="log_0" class="log">P2打出汽车<div class="notif-inner-tooltip" data-type="item" data-num="6"></div></div>
+    <div id="log_1" class="log">P2打出蒸汽机船<div class="notif-inner-tooltip" data-type="item" data-num="5"></div></div>
+    <div id="log_2" class="log">P2打出鹦鹉<div class="notif-inner-tooltip" data-type="item" data-num="14"></div></div>
+    <div id="log_3" class="log">P2打出帐篷<div class="notif-inner-tooltip" data-type="item" data-num="18"></div></div>
+    <div id="log_4" class="log">P2打出火把<div class="notif-inner-tooltip" data-type="item" data-num="28"></div></div>
+    <div id="log_5" class="log">P2 结束其回合</div>
+    <div id="log_6" class="log">P2 pays 4 compass</div>
+    <div id="log_7" class="log">P2打出虎爪发簪<div class="notif-inner-tooltip" data-type="art" data-num="14"></div></div>
+    <div id="log_8" class="log">P2移除恐惧牌</div>
+    <div id="log_9" class="log">P2 gains 1 arrowhead</div>
+    <div id="log_10" class="log">P2取消了他的行动</div>
+    <div id="log_11" class="log">P2 结束其回合</div>
+    <div id="log_12" class="log">P2移除虎爪发簪</div>
+    <div id="log_13" class="log">P2 结束其回合</div>
+    <div id="log_14" class="log">P2 pays 4 compass</div>
+    <div id="log_15" class="log">P2打出虎爪发簪<div class="notif-inner-tooltip" data-type="art" data-num="14"></div></div>
+  </div>
+</div>
+<script>
+  window.__errors = [];
+  window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+  function P(name) {
+    return { name: name, color: 'ff0000', hand: [], play: [], score: 0,
+      research_glass: 0, research_book: 0, temple_rank: 1, idol: 0, idol_slot: 4 };
+  }
+  const gd = {
+    bird_temple: true, board_position: {}, research_bonus: [], round: 2,
+    players: {
+      96725718: P('P1'),
+      // 模拟 BGA 撤销后尚未刷新的陈旧状态：发簪仍残留在 play 中。
+      99001113: Object.assign(P('P2'), { play: [
+        { id: 'base-car', type: 'item', num: 6 },
+        { id: 'base-boat', type: 'item', num: 5 },
+        { id: 'base-parrot', type: 'item', num: 14 },
+        { id: 'base-tent', type: 'item', num: 18 },
+        { id: 'base-torch', type: 'item', num: 28 },
+        { id: 'hairpin-stale', type: 'art', num: 14 },
+      ] }),
+    },
+    itemSupply: {}, artSupply: {},
+  };
+  const proto = { notif_exileCard() {}, notif_gainFear() {}, notif_showAllCards() {} };
+  window.gameui = { gamedatas: gd, player_id: 99001113, game: { tooltips: { cardName(t, n) { return 'X' + n; } } } };
+  window.gameui.constructor = function () {};
+  window.gameui.constructor.prototype = proto;
+  Object.setPrototypeOf(window.gameui, proto);
+</script>
+<script>document.write('<script src="../arnak-scorer.user.js?t=' + Date.now() + '"><\/script>');</script>
+<script>
+  window.__report = function () {
+    const p = document.getElementById('arnak-panel');
+    const player = p && p.querySelector('.ap-pcard[data-id="99001113"]');
+    if (player) player.click();
+    const detail = p && p.querySelector('.ap-detail');
+    const text = detail ? detail.textContent.replace(/\\s+/g, ' ').trim() : '';
+    const library = detail && Array.from(detail.querySelectorAll('.ap-zone')).find((z) => {
+      const label = z.querySelector('.ap-zone-label');
+      return label && label.textContent.trim() === '牌库';
+    });
+    const libraryText = library ? library.querySelector('.ap-zone-cards').textContent : '';
+    return {
+      errors: window.__errors,
+      visible: !!p,
+      cardScore: (text.match(/卡牌分(-?[0-9]+)/) || [])[1] || null,
+      hairpinTracked: text.includes('虎爪发簪'),
+      fearScore: (text.match(/恐惧(-?[0-9]+)/) || [])[1] || null,
+      detail: text,
+    };
+  };
+</script>
+</body>
+</html>

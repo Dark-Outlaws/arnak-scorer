@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         阿纳克实时计分 (Arnak Live Scorer)
 // @namespace    arnak.live.scorer
-// @version      0.9.73
+// @version      0.9.76
 // @description  BGA《失落的阿纳克遗迹》：常驻浮窗显示所有玩家实时终局分（基础版，鸟庙/蛇庙）
 // @author       浮沉 & hanako
 // @homepageURL  https://github.com/Dark-Outlaws/arnak-scorer
@@ -200,6 +200,9 @@
     const t = card.type;
     // 只认计分牌；起始牌（资金/探索）与其它类型一律不进牌库（避免 basic#NaN 这类脏条目）
     if (t !== 'item' && t !== 'art' && t !== 'fear') return;
+    const key = t + ':' + card.num;
+    const suppressed = undoKeys.get(pid);
+    if (t !== 'fear' && suppressed && suppressed.has(key)) return;
     // 已经放逐掉的牌不许回来：gamedatas 的 play 数组可能还是旧的，
     // 不拦的话每帧都会把「放逐自身的牌」（水瓶 / 粗略地图 / 空投这类）重新加回牌库
     if (t !== 'fear') {
@@ -333,6 +336,7 @@
           const s = seenSet(pid);
           s.cards.clear();
           s.fears.clear();
+          undoKeys.delete(pid);
           let fearN = 0;
           for (const c of cards) {
             if (c && c.type === 'fear') fearN++;
@@ -389,6 +393,14 @@
   // 撤销只能回滚上一步，但日志里的撤销行并没有说它撤的是哪一步；
   // 若不管三七二十一都弹栈，就会把“上一次买进来的牌”误删掉。
   const ownershipAction = new Map();
+  // 最近一张打出牌触发的整次行动快照；资源/放逐等后续日志都回滚到这一起点。
+  const actionStart = new Map();
+  const actionTouched = new Set();
+  const actionAdded = new Map();
+  // 神器购买费用可能先于打出神器出现在日志中，暂存费用前快照。
+  const pendingArtifactPayment = new Map();
+  // 撤销后屏蔽本动作新获得的牌，避免陈旧 gamedatas 快照把它重新记回牌库。
+  const undoKeys = new Map();
 
   function snapOf(pid, chain) {
     const s = seenSet(pid);
@@ -412,22 +424,36 @@
     playerStacks.get(pid).push(snap);
   }
 
-  function popRestore(pid) {
-    const stack = playerStacks.get(pid);
-    const snap = stack && stack.pop();
+  function restoreSnapshot(pid, snap) {
     if (!snap) return;
-    // 一次游戏动作可能产生好几行日志（买牌 + 付代价 + 放逐恐惧），
-    // 靠链号把同一动作的几条一起回滚，否则只撒回最后一条
-    while (stack && stack.length && stack[stack.length - 1].chain === snap.chain) {
-      stack.pop();
-    }
     const s = seenSet(pid);
-    s.cards = snap.cards;
-    s.fears = snap.fears;
-    if (snap.gained.size) fearGained.set(pid, snap.gained); else fearGained.delete(pid);
-    if (snap.exiled.size) fearExiled.set(pid, snap.exiled); else fearExiled.delete(pid);
-    if (snap.exileKeys && snap.exileKeys.size) exileKeys.set(pid, snap.exileKeys); else exileKeys.delete(pid);
-    basicRemoved.set(pid, snap.basic);
+    s.cards = new Map(snap.cards);
+    s.fears = new Set(snap.fears);
+    if (snap.gained.size) fearGained.set(pid, new Set(snap.gained)); else fearGained.delete(pid);
+    if (snap.exiled.size) fearExiled.set(pid, new Set(snap.exiled)); else fearExiled.delete(pid);
+    if (snap.exileKeys && snap.exileKeys.size) exileKeys.set(pid, new Set(snap.exileKeys)); else exileKeys.delete(pid);
+    basicRemoved.set(pid, { ...snap.basic });
+  }
+
+  function popRestore(pid, preferred) {
+    const stack = playerStacks.get(pid);
+    const snap = preferred || (stack && stack.pop());
+    if (!snap) return;
+    if (preferred) {
+      let blocked = undoKeys.get(pid);
+      for (const key of actionAdded.get(pid) || []) {
+        if (!preferred.cards.has(key)) {
+          if (!blocked) undoKeys.set(pid, blocked = new Set());
+          blocked.add(key);
+        }
+      }
+      actionAdded.delete(pid);
+      playerStacks.delete(pid);
+    } else {
+      // 同链条的旧快照一并移除，避免下一次撤销误用已完成动作的历史状态
+      while (stack && stack.length && stack[stack.length - 1].chain === snap.chain) stack.pop();
+    }
+    restoreSnapshot(pid, snap);
   }
 
   // 日志里的卡名可能带尾部时间戳或引号（如“马01:54”），先清理
@@ -534,12 +560,23 @@
     if (packs.some((P) => P.boundary.test(text))) {
       playerStacks.delete(pid);
       ownershipAction.delete(pid);
+      actionStart.delete(pid);
+      actionTouched.delete(pid);
+      actionAdded.delete(pid);
+      pendingArtifactPayment.delete(pid);
       return;
     }
     // 撤销：只在“上一步确实改变了归属”时弹栈；否则让位
     // （打出被撤销时牌是回到手里，仍然属于你，不能从牌库里删）
     if (packs.some((P) => P.undo.test(text))) {
-      if (ownershipAction.get(pid)) { popRestore(pid); ownershipAction.delete(pid); }
+      const transaction = actionTouched.has(pid) ? actionStart.get(pid) : null;
+      if (transaction) popRestore(pid, transaction);
+      else if (ownershipAction.get(pid)) popRestore(pid);
+      ownershipAction.delete(pid);
+      actionStart.delete(pid);
+      actionTouched.delete(pid);
+      actionAdded.delete(pid);
+      pendingArtifactPayment.delete(pid);
       // 上一动是「打出」：把这条从本轮出牌记录里撒掉（牌回手里了，不算出过）
       if (lastAct.get(pid) === 'play') {
         const m = playByRound.get(pid);
@@ -556,21 +593,14 @@
     // 不排除的话神器会被当成进了牌堆，牌组里就会多出它
     const toDeck = TOK.buyVerb.test(text) && TOK.deckWord.test(text)
       && !/弃牌/.test(text) && !/\bdiscard/i.test(text);
-    // 上一行是「打出」，这一行是付代价/得资源 → 那就是买神器，把打出当成买来回滚
-    const pending = pendingPlay.get(pid);
-    if (pending) {
-      pendingPlay.delete(pid);
-      if (!TOK.play.test(text) && !TOK.exile.test(text) && /pays?|gains?|获得|支付/i.test(text)) {
-        if (!playerStacks.has(pid)) playerStacks.set(pid, []);
-        playerStacks.get(pid).push(pending);
-        ownershipAction.set(pid, true);
-        lastAct.set(pid, 'play');
-      }
-    }
-    // 这一行会不会改变归属（会压快照）：不压的行视为动作分界，链号 +1
+    // 归属变化属于当前打出动作时只标记动作已产生效果；否则保留既有的独立快照语义。
     const willSnap = toDeck
       || TOK.exile.test(text)
       || (!TOK.fearPrevent.test(text) && TOK.fearGain.test(text));
+    if (willSnap && !toDeck) {
+      if (actionStart.has(pid)) actionTouched.add(pid);
+      else pushSnapshot(pid, stamp);
+    }
     if (!willSnap) chainOf.set(pid, (chainOf.get(pid) || 0) + 1);
     // 购买/获得进牌库：动词 + 牌堆词（允许中英混排），但要排除「弃牌堆」（神器买来进弃牌堆）
     if (toDeck) {
@@ -578,9 +608,17 @@
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'buy');
       if (card) {
+        const key = card.type + ':' + card.num;
+        if (actionStart.has(pid) && !actionStart.get(pid).cards.has(key)) {
+          if (!actionAdded.has(pid)) actionAdded.set(pid, new Set());
+          actionAdded.get(pid).add(key);
+          actionTouched.add(pid);
+        }
+        const blocked = undoKeys.get(pid);
+        if (blocked) blocked.delete(key);
         // 又买了一张同名牌：之前放逐的那张不再代表现在，解除封锁
         const ex = exileKeys.get(pid);
-        if (ex) ex.delete(card.type + ':' + card.num);
+        if (ex) ex.delete(key);
         rememberCard(pid, { type: card.type, num: card.num });
       }
       // 牌组还没播种时，先把买牌记下来（底部的名字是确定的，能补回来）
@@ -589,10 +627,29 @@
     }
     // 打出：牌只是换了位置（手牌 → 已打出区），归属没变，不压栈
     if (TOK.play.test(text)) {
-      ownershipAction.set(pid, false);
+      const paidForArtifact = card && card.type === 'art' && pendingArtifactPayment.has(pid);
+      const purchaseStart = paidForArtifact ? pendingArtifactPayment.get(pid) : null;
+      pendingArtifactPayment.delete(pid);
+      ownershipAction.set(pid, !!paidForArtifact);
       lastAct.set(pid, 'play');
-      pendingPlay.set(pid, snapOf(pid, chainOf.get(pid) || 0));
+      if (paidForArtifact && card) {
+        const key = card.type + ':' + card.num;
+        const blocked = undoKeys.get(pid);
+        if (blocked) blocked.delete(key);
+        const exiled = exileKeys.get(pid);
+        if (exiled) exiled.delete(key);
+        actionStart.set(pid, purchaseStart);
+        actionTouched.add(pid);
+        if (!actionAdded.has(pid)) actionAdded.set(pid, new Set());
+        actionAdded.get(pid).add(key);
+      } else if (!actionStart.has(pid)) {
+        actionStart.set(pid, snapOf(pid, chainOf.get(pid) || 0));
+        actionTouched.delete(pid);
+      }
       if (card) {
+        const key = card.type + ':' + card.num;
+        const blocked = undoKeys.get(pid);
+        if (blocked) blocked.delete(key);
         rememberCard(pid, { type: card.type, num: card.num });
         notePlay(pid, card, roundLogCount + 1);
       }
@@ -600,7 +657,7 @@
     }
     // 移除/放逐（恐惧牌记移除；初始资金/探索单独计数）
     if (TOK.exile.test(text)) {
-      pushSnapshot(pid, stamp);
+      if (!actionStart.has(pid)) pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       lastAct.set(pid, 'exile');
       const kind = card
@@ -625,14 +682,18 @@
     // 宽正则会把否定句当肯定句，凭空多算一张恐惧。先拦否定，再认获得。
     if (TOK.fearPrevent.test(text)) return;
     if (TOK.fearGain.test(text)) {
-      pushSnapshot(pid, stamp);
+      if (!actionStart.has(pid)) pushSnapshot(pid, stamp);
       ownershipAction.set(pid, true);
       if (!fearGained.has(pid)) fearGained.set(pid, new Set());
       fearGained.get(pid).add('logg:' + (fearGained.get(pid).size + 1));
       return;
     }
-    // 其余带玩家名的行（付资源 / 移动 / 研究 / 用助手…）都不是归属变更
-    ownershipAction.set(pid, false);
+    // 其他资源 / 移动 / 研究等日志不改牌归属；神器购买以付款前快照为撤销起点。
+    if (/\bpay(?:s)?\b|支付/i.test(text) && /compass|指南针/i.test(text)) {
+      pendingArtifactPayment.set(pid, snapOf(pid, chainOf.get(pid) || 0));
+    }
+    if (actionStart.has(pid)) actionTouched.add(pid);
+    else ownershipAction.set(pid, false);
   }
 
   // 每个玩家每轮打出的牌：pid -> Map(roundNo -> [cardView])
@@ -641,11 +702,8 @@
 
   // 同一条动作可能写成好几行；链号在遇到「不改变归属的行」时 +1
   const chainOf = new Map();
-  // 刚打出的一张牌的快照：买神器在日志里就是「打出 X + pays N」，
-  // 下一行若是付代价，就把它当成「买」来回滚
-  const pendingPlay = new Map();
 
-  // 每个玩家最后一条动作的类型：undo 靠它判断该不该撒回出牌记录
+  // 每个玩家最后一条动作的类型：undo 靠它判断该不该撤回出牌记录
   const lastAct = new Map();
 
   function notePlay(pid, card, roundNo) {
@@ -685,6 +743,11 @@
       basicRemoved.clear();
       playerStacks.clear();
       ownershipAction.clear();
+      actionStart.clear();
+      actionTouched.clear();
+      actionAdded.clear();
+      pendingArtifactPayment.clear();
+      undoKeys.clear();
       logProcessed = new Set();
       roundLogCount = 0;
       playByRound.clear();
@@ -1430,7 +1493,7 @@
       <div class="ap-detail"></div>
       <div class="ap-foot">
         <span class="ap-round"></span>
-        <span class="ap-ver">v0.9.73</span>
+        <span class="ap-ver">v0.9.76</span>
       </div>`;
     document.body.appendChild(el);
 

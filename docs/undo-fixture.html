@@ -1,11 +1,9 @@
 <!doctype html>
 <!--
-  撤销语义回归样本。日志里的“取消了他的行动”并没说是撤的哪一步，
-  所以不能无脑弹栈，否则会把上一次买进来的牌误删。
-  场景：
-    1) 买汽车(3) → 付1币 → 撤销        → 撤销撤的是付币，汽车必须还在
-    2) 买淘金盘(1) → 撤销              → 撤销撤的就是买牌，淘金盘必须消失
-  期望：卡牌分 = 3（只有汽车）
+  撤销语义回归样本，日志按实际发生顺序排列：
+    打出资金 → 获得金币 → 支付金币 → 买提灯 → 撤销
+    买淘金盘 → 直接撤销
+  两次撤销都应回到各自动作开始前，卡牌分为 0。
 -->
 <html lang="zh">
 <head><meta charset="utf-8"><title>arnak undo fixture</title></head>
@@ -21,11 +19,13 @@
   window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
 
   const LINES = [
-    'P2将汽车放到其牌堆的底部',   // 买 汽车 item#6 = 3
-    'P2 pays 1 coin',              // 非归属动作
-    'P2取消了他的行动',            // 撤的是付币 → 汽车必须留下
-    'P2将淘金盘放到其牌堆的底部', // 买 淘金盘 item#8 = 1
-    'P2取消了他的行动'             // 撤的就是买牌 → 淘金盘必须消失
+    'P2打出资金',
+    'P2 gains 1 coin',
+    'P2 pays 3 coin',
+    'P2将提灯放到其牌堆的底部', // 买提灯 item#35
+    'P2取消了他的行动',
+    'P2将淘金盘放到其牌堆的底部', // 买淘金盘 item#8
+    'P2取消了他的行动'
   ];
   const logs = document.getElementById('logs');
   LINES.forEach((t, i) => {
@@ -58,12 +58,17 @@
 <script>
   window.__report = function () {
     const p = document.getElementById('arnak-panel');
-    const b = p && p.querySelector('.ap-tab[data-id="99001113"]');
+    const b = p && p.querySelector('.ap-pcard[data-id="99001113"]');
     if (b) b.click();
+    const detail = p && p.querySelector('.ap-detail');
+    const text = detail ? detail.textContent.replace(/\s+/g, ' ').trim() : '';
     return {
       errors: window.__errors,
       foot: p ? (p.querySelector('.ap-round') || {}).textContent : null,
-      detail: p ? (p.querySelector('.ap-detail') || {}).textContent.replace(/\s+/g, ' ').trim() : null,
+      cardScore: (text.match(/卡牌分(-?[0-9]+)/) || [])[1] || null,
+      carInLibrary: text.includes('汽车(3)'),
+      goldPanInLibrary: text.includes('淘金盘(1)'),
+      detail: text,
     };
   };
 </script>
